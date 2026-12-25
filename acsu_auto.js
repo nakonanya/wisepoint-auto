@@ -1,101 +1,110 @@
 // ==UserScript==
 // @name         wisepoint-auto
 // @namespace    https://github.com/nakonanya/wisepoint-auto
-// @version      2025-08-11
-// @description  ACSUのマトリクス認証自動入力ボタン追加
+// @version      2026-12-25
+// @description  ACSUのマトリクス認証完全自動入力
 // @author       nakonanya
 // @match        https://gakunin.ealps.shinshu-u.ac.jp/idp/Authn/External?conversation=*
 // @grant        none
 // ==/UserScript==
 
-
-(function() {
+(function () {
     'use strict';
 
     // 設定：自動クリックするパスワード
-    const PASSWORD = ['', '', '', '']; // ['A', 'B', 'C', 'D']; のようにパスワードを設定
-    
-    function addAutoButton() {
-        if (document.getElementById('autoInputBtn')) return;
-        const btn = document.createElement('button');
-        btn.id = 'autoInputBtn';
-        btn.textContent = '自動入力';
-        btn.type = 'button';
-        btn.className = 'form-matrix-button form-button';
-        btn.onclick = autoInput;
-        const loginBtn = document.getElementById('btnLogin');
-        if (loginBtn) {
-            btn.style.height = loginBtn.offsetHeight + 'px';
-            btn.style.fontSize = window.getComputedStyle(loginBtn).fontSize;
-            btn.style.padding = window.getComputedStyle(loginBtn).padding;
-            btn.style.marginRight = '8px';
-        }
-        if (loginBtn && loginBtn.parentNode) {
-            loginBtn.parentNode.insertBefore(btn, loginBtn);
-        } else {
-            document.body.appendChild(btn);
-        }
+    const PASSWORD = ''; // 例: 'ABCD'
+    const AUTO_LOGIN = true; // false にすると自動入力ボタンを手動で押せる
+    const COOLDOWN_MS = 10000;
+    const LAST_RUN_KEY = 'wisepoint_auto_last_run';
+    const LETTERS = 'ABCDEFGHIJKLMNOPRSTUVWXYZ'; // Qを除く25文字
+
+    const chars = [...(Array.isArray(PASSWORD) ? PASSWORD : String(PASSWORD ?? '').trim())]
+        .map(c => String(c).trim().toUpperCase());
+
+    if (!chars.length || !chars.every(c => c.length === 1 && LETTERS.includes(c))) {
+        console.warn('[wisepoint-auto] PASSWORD設定が不正です');
+        return;
     }
 
-    // --- クリック ---
-    // i1.gif→A, i2.gif→B,...i16.gif→P, i17.gif→R,...i25.gif→Z（Qなし）で判定しクリック
-    function clickMatrixChar(char) {
-        const letters = [];
-        for (let i = 0, code = 65; i < 25; i++, code++) {
-            if (String.fromCharCode(code) === 'Q') code++;
-            letters.push(String.fromCharCode(code));
+    function getMatrixMap() {
+        const map = new Map();
+        for (const btn of document.querySelectorAll('.input_imgdiv_class')) {
+            const m = btn.style.backgroundImage.match(/i(\d{1,2})\.gif/i);
+            const ch = m && LETTERS[Number(m[1]) - 1];
+            if (ch) map.set(ch, btn);
         }
-        const btns = document.querySelectorAll('.input_imgdiv_class');
-        for (let btn of btns) {
-            const bg = btn.style.backgroundImage;
-            const m = bg.match(/i(\d{1,2})\.gif/i);
-            if (m) {
-                const idx = parseInt(m[1], 10) - 1;
-                if (letters[idx] === char) {
-                    btn.click();
-                    return true;
-                }
-            }
-        }
-        return false;
+        return map;
     }
-    
-    async function autoInput() {
-        for (const c of PASSWORD) {
-            const ok = clickMatrixChar(c);
-            if (!ok) {
-                alert('エラー');
-                return;
-            }
+
+    async function login() {
+        sessionStorage.setItem(LAST_RUN_KEY, String(Date.now()));
+        const matrix = getMatrixMap();
+        for (const c of chars) {
+            const btn = matrix.get(c);
+            if (!btn) return;
+            btn.click();
             await new Promise(r => setTimeout(r, 2));
         }
-        const loginBtn = document.getElementById('btnLogin');
-        if (loginBtn) {
-            setTimeout(() => loginBtn.click(), 2);
-        }
+        document.getElementById('btnLogin')?.click();
     }
 
-    function waitAndAddButton() {
+    function addManualButton(loginBtn) {
         if (document.getElementById('autoInputBtn')) return;
-        const matrix = document.querySelector('[id^="button0"].input_imgdiv_class');
-        if (matrix) {
-            addAutoButton();
+        const btn = Object.assign(document.createElement('button'), {
+            id: 'autoInputBtn',
+            type: 'button',
+            textContent: '自動入力',
+            className: 'form-matrix-button form-button',
+            onclick: login,
+        });
+        const { fontSize, padding } = getComputedStyle(loginBtn);
+        Object.assign(btn.style, {
+            height: `${loginBtn.offsetHeight}px`,
+            fontSize,
+            padding,
+            marginRight: '8px',
+        });
+        loginBtn.before(btn);
+    }
+
+    function onMatrixReady() {
+        const lastRun = Number(sessionStorage.getItem(LAST_RUN_KEY) || 0);
+        const coolingDown = AUTO_LOGIN && Date.now() - lastRun < COOLDOWN_MS;
+        if (!AUTO_LOGIN || coolingDown) {
+            if (coolingDown) console.info('[wisepoint-auto] クールダウン中');
+            const loginBtn = document.getElementById('btnLogin');
+            if (loginBtn) addManualButton(loginBtn);
+            return;
+        }
+        login();
+    }
+
+    function isMatrixReady() {
+        return Boolean(document.getElementById('btnLogin')) && getMatrixMap().size === 25;
+    }
+
+    function init() {
+        if (isMatrixReady()) {
+            onMatrixReady();
             return;
         }
         const observer = new MutationObserver(() => {
-            const m = document.querySelector('[id^="button0"].input_imgdiv_class');
-            if (m) {
-                addAutoButton();
+            if (isMatrixReady()) {
                 observer.disconnect();
+                onMatrixReady();
             }
         });
-        observer.observe(document.body, { childList: true, subtree: true });
+        observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['style'],
+        });
     }
 
     if (document.readyState === 'loading') {
-        window.addEventListener('DOMContentLoaded', waitAndAddButton);
+        window.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-        waitAndAddButton();
+        init();
     }
-
 })();

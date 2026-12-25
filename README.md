@@ -31,4 +31,4 @@ const AUTO_LOGIN = true; // false にすると自動入力ボタンを手動で�
 
 導入手順や設定方法については、以下の記事を参照してください。
 
-- [導入方法・設定手順はこちら](https://nakonanya.github.io/posts/acsu-auto/)
+- [導入方法・設定手順はこちら](https://nakonanya.com/posts/acsu-auto/)
